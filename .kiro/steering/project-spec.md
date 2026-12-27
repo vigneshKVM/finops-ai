@@ -1,0 +1,244 @@
+# Project Spec — AI Finance Operations Assistant
+
+> This is the living spec for this project. Update it as decisions change.
+> Read this before starting any new step.
+
+---
+
+## What We Are Building
+
+A web app where Indian small businesses upload invoices, purchase orders, and bank statements.
+The system extracts data from those documents, matches them against each other, flags mismatches,
+and explains in plain English what is wrong. A chat interface lets users ask questions about their records.
+
+**The goal is to save finance teams 5–10 hours/week and catch payment errors early.**
+
+---
+
+## Who It Is For
+
+- Indian MSMEs: distributors, wholesalers, small manufacturers
+- Accounting firms managing multiple clients
+
+---
+
+## Tech Stack
+
+| Layer | Technology | Why |
+|---|---|---|
+| Frontend | React + TypeScript | Familiar, component-based |
+| State management | Redux Toolkit (RTK) | Project rule — always use RTK |
+| API calls | RTK Query | Built into RTK, handles caching |
+| Backend API | Python + FastAPI | Learn Python properly; similar structure to Express/Fastify |
+| Data validation | Pydantic | FastAPI's built-in model validation, like Zod for Python |
+| ORM | SQLAlchemy | Most widely used Python ORM, good for learning |
+| Database | PostgreSQL | Relational data, multi-tenant by design |
+| Document processing | Python worker | Same language as API — one language to learn on the backend |
+| AI extraction | GPT-4o vision | Extract structured data from PDFs/images |
+| AI explanation | GPT-4o | Plain-English mismatch explanations |
+| AI chat | GPT-4o + SQL retrieval | Finance assistant, SQL not vector search |
+| Queue | AWS SQS (LocalStack locally) | Decouple upload from processing |
+| File storage | AWS S3 (LocalStack locally) | Store uploaded documents |
+| Infrastructure | Docker (local), AWS (production) | |
+
+---
+
+## Repo Structure
+
+Everything lives in one repo (monorepo). Three folders, three services.
+
+```
+AI-finance-operation/
+├── frontend/          ← React app (TypeScript)
+├── api/               ← Python FastAPI backend
+├── worker/            ← Python document processor (SQS consumer)
+├── docs/
+│   ├── architecture.md
+│   └── decisions/
+├── .kiro/
+│   └── steering/
+│       └── project-spec.md   ← this file
+├── docker-compose.yml         ← runs postgres + localstack locally
+└── README.md
+```
+
+---
+
+## Build Sequence
+
+We build in this exact order. Each step produces something you can run and test.
+Do not skip a step. Each step is a dependency for the next.
+
+| Step | What we build | Done when |
+|---|---|---|
+| 1 | Local environment setup | Python, Node, Docker installed. Postgres running. Tables created. |
+| 2 | Database schema | All tables exist. One test tenant and user in DB. |
+| 3 | Python worker — extraction | Given a PDF, extract structured JSON and store in DB |
+| 4 | Python worker — matching engine | Given invoices + POs + bank rows, produce correct match_results |
+| 5 | Python worker — SQS integration | Drop message on queue, worker picks it up and processes |
+| 6 | FastAPI — auth + jobs | Register, login, create job, poll status via /docs UI |
+| 7 | FastAPI — matches + chat | Query matches, resolve mismatches, finance assistant chat |
+| 8 | React frontend | Full end-to-end flow in the browser |
+| 9 | AWS deployment | Terraform provisions real AWS, app runs on live URL |
+| 10 | Documentation | Decision docs + post-mortem written |
+
+---
+
+## Current Step
+
+**Step 1 — Local environment setup**
+
+---
+
+## Step 1 Detail — Local Environment
+
+### What needs to be installed
+
+| Tool | Purpose | How |
+|---|---|---|
+| pyenv | Manages Python versions | Install pyenv first, then Python via pyenv |
+| Python 3.11 | Runs both the API and the worker | Via pyenv |
+| nvm | Manages Node.js versions | Needed only for the React frontend build |
+| Node.js v20 LTS | Runs the frontend dev server | Via nvm |
+| Docker Desktop | Runs Postgres and LocalStack locally | Install Docker Desktop |
+| psql | PostgreSQL CLI client | Comes with Docker Postgres image — no separate install needed |
+
+### Why Python for both the API and the worker
+
+You want to learn Python properly. Having it in two places (API + worker) means you'll
+write Python every day across different problem types — HTTP handling, DB queries,
+file processing, calling external APIs, async jobs. That's the fastest way to get comfortable.
+
+FastAPI is the right framework to learn on because:
+- Routes look almost identical to Express: `@app.get("/users")` vs `app.get("/users")`
+- Pydantic models are like Zod schemas — define the shape of data, get validation for free
+- Auto-generated Swagger UI at `/docs` — test every endpoint without Postman
+- Async support built in — same `async/await` concept you know from Node
+
+### Why Node.js only for the frontend build
+
+Node.js is still needed to run Vite (React build tool) and npm.
+But you won't write Node.js application code — only Python on the backend.
+
+### docker-compose.yml
+
+This file tells Docker what to run. We'll add this to the project root.
+
+```yaml
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: finops
+      POSTGRES_USER: finops
+      POSTGRES_PASSWORD: localdev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  localstack:
+    image: localstack/localstack
+    environment:
+      SERVICES: s3,sqs
+      DEFAULT_REGION: ap-south-1
+    ports:
+      - "4566:4566"
+    volumes:
+      - localstack_data:/var/lib/localstack
+
+volumes:
+  postgres_data:
+  localstack_data:
+```
+
+**Note on Textract:** LocalStack does not support AWS Textract in the free tier.
+We skip Textract for now and use GPT-4o vision directly. This simplifies local development.
+We can add Textract later when deploying to real AWS.
+
+### Done Criteria for Step 1
+
+- [ ] pyenv installed, `pyenv --version` works
+- [ ] Python 3.11 installed via pyenv, `python3 --version` shows 3.11.x
+- [ ] nvm installed, `nvm --version` works
+- [ ] Node.js 20 installed, `node -v` shows v20.x.x
+- [ ] Docker Desktop installed and running
+- [ ] `docker compose up` starts Postgres and LocalStack
+- [ ] Can connect to Postgres: `psql postgresql://finops:localdev@localhost:5432/finops`
+
+---
+
+## Architectural Decisions (Summary)
+
+Full decision documents go in `docs/decisions/`. These are the summaries.
+
+### Why deterministic matching, not AI matching
+
+Matching rules are written as code (invoice number match, vendor fuzzy match, amount within 1%).
+AI is used only to *explain* mismatches, not to *find* them.
+Reason: deterministic rules are auditable, testable, and consistent.
+An AI model deciding "is this a match?" would produce different answers on different runs
+and you could not explain why to a finance auditor.
+
+### Why GPT-4o vision for extraction (not Textract first)
+
+Textract is powerful but adds AWS-specific complexity during local dev.
+GPT-4o vision handles both PDFs and images in one API call.
+We start with GPT-4o, add Textract as a production optimization later.
+
+### Why SQL retrieval for the finance assistant (not vector search)
+
+Financial records have exact identifiers (invoice numbers, amounts, dates).
+When a user asks "why is INV-2847 unreconciled?", they want that specific record.
+A vector similarity search returns *similar* records, not the exact one.
+SQL gives exact retrieval. Vector search is a future feature for open-ended queries.
+
+### Why FastAPI API + separate Python worker (two services, not one)
+
+Document extraction takes 2–10 seconds per page.
+If this ran inside the FastAPI request handler, every upload would block for minutes.
+SQS queue decouples the upload from the processing.
+User gets an immediate job ID. Worker processes in the background.
+Both are Python — same language, different responsibilities.
+
+### Why monorepo (not separate repos)
+
+One developer, one project, shared git history.
+Separate repos make sense when separate teams deploy independently.
+We are not at that stage.
+
+---
+
+## Multi-tenancy Rule (Non-Negotiable)
+
+Every database table has a `tenant_id` column.
+Every database query in the API filters by `tenant_id`.
+Every database query in the worker filters by `tenant_id`.
+If any query touches the database without a `tenant_id` filter, it is a bug.
+
+This means one business can never see another business's data, even if they share a database.
+
+---
+
+## Security Rules
+
+- Passwords: bcrypt hashed, never stored in plain text
+- Auth: JWT tokens, verified on every API request after /auth routes
+- S3 uploads: presigned URLs only — the browser uploads directly to S3, the API never receives the file bytes
+- Secrets: in environment variables, never in code or committed to git
+- Tenant isolation: `tenant_id` in every query — see multi-tenancy rule above
+
+---
+
+## Key Concepts to Understand Before Each Step
+
+These will be explained at each step as we reach them:
+- Step 1: What is Docker, what is a container, what is docker-compose, what is a virtual environment in Python
+- Step 2: What is a database schema, what is a UUID, what is a foreign key
+- Step 3: What is an async worker, what is a job queue, how Python calls OpenAI
+- Step 4: What is fuzzy matching, what is a tolerance threshold
+- Step 5: What is SQS, what is a message queue, what is visibility timeout
+- Step 6: What is JWT, what is middleware, what is a presigned URL, how FastAPI routes work
+- Step 7: What is SSE (Server-Sent Events), what is streaming in FastAPI
+- Step 8: What is RTK Query, what is optimistic update
+- Step 9: What is Terraform, what is ECS Fargate, what is a VPC

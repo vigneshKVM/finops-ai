@@ -1,0 +1,44 @@
+# Python virtual environments
+venv/
+.venv/
+env/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Environment variable files — never commit secrets
+.env
+.env.local
+.env.*.local
+
+# Node.js
+node_modules/
+
+# React build output
+frontend/dist/
+frontend/build/
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log
+logs/
+
+# Terraform state — contains sensitive data
+infrastructure/.terraform/
+infrastructure/*.tfstate
+infrastructure/*.tfstate.backup
+infrastructure/.terraform.lock.hcl
+infrastructure/terraform.tfvars
+
+# Generated test files
+worker/sample_invoice.pdf
