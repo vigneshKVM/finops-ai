@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react'
-import { useCreateJobMutation, useGetJobQuery } from '../api/finopsApi'
+import { useCreateJobMutation, useStartJobMutation, useGetJobQuery } from '../api/finopsApi'
 import { useAppDispatch, useAppSelector } from '../store/hooks'
 import { setCurrentJob, setUploading } from '../store/uploadSlice'
 
@@ -20,6 +20,7 @@ export default function Upload() {
   const currentJobId = useAppSelector(s => s.upload.currentJobId)
 
   const [createJob] = useCreateJobMutation()
+  const [startJob] = useStartJobMutation()
   const { data: jobStatus } = useGetJobQuery(currentJobId!, {
     skip: !currentJobId || phase === 'idle' || phase === 'done',
     pollingInterval: 2000,
@@ -47,20 +48,29 @@ export default function Upload() {
 
       // Step 2: upload each file directly to S3 using the presigned URL
       await Promise.all(
-        files.map((file, i) =>
-          fetch(result.upload_urls[i].upload_url, {
+        files.map(async (file, i) => {
+          const res = await fetch(result.upload_urls[i].upload_url, {
             method: 'PUT',
             body: file,
             headers: { 'Content-Type': file.type || 'application/octet-stream' },
           })
-        )
+          if (!res.ok) {
+            throw new Error(`Failed to upload ${file.name} (HTTP ${res.status})`)
+          }
+        })
       )
 
-      // Step 3: wait for worker to process
+      // Step 3: notify the API that uploads are complete so it enqueues the SQS job
+      await startJob({
+        jobId: result.job_id,
+        s3_keys: result.upload_urls.map((u: any) => u.s3_key),
+      }).unwrap()
+
+      // Step 4: wait for worker to process
       setPhase('processing')
     } catch (err: any) {
       setPhase('error')
-      setErrorMsg(err?.data?.detail || 'Upload failed')
+      setErrorMsg(err?.data?.detail || err?.message || 'Upload failed')
     }
   }
 

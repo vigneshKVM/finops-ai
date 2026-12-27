@@ -28,6 +28,14 @@ export const finopsApi = createApi({
       query: (body) => ({ url: '/jobs', method: 'POST', body }),
       invalidatesTags: ['Job'],
     }),
+    startJob: builder.mutation({
+      query: ({ jobId, s3_keys }: { jobId: string; s3_keys: string[] }) => ({
+        url: `/jobs/${jobId}/start`,
+        method: 'POST',
+        body: { s3_keys },
+      }),
+      invalidatesTags: (_result, _error, { jobId }) => [{ type: 'Job', id: jobId }],
+    }),
     listJobs: builder.query({
       query: () => '/jobs',
       providesTags: ['Job'],
@@ -83,6 +91,7 @@ export const {
   useRegisterMutation,
   useLoginMutation,
   useCreateJobMutation,
+  useStartJobMutation,
   useListJobsQuery,
   useGetJobQuery,
   useGetMatchSummaryQuery,

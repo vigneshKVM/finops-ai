@@ -19,6 +19,10 @@ class CreateJobResponse(BaseModel):
     upload_urls: list[PresignedUrlItem]
 
 
+class StartJobRequest(BaseModel):
+    s3_keys: list[str]  # S3 keys that have been uploaded and are ready to process
+
+
 class JobStatusResponse(BaseModel):
     id: str
     status: str

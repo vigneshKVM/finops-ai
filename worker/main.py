@@ -66,44 +66,24 @@ POLL_WAIT   = 20   # SQS long-polling: wait up to 20s for a message before retur
 SLEEP_EMPTY = 5    # seconds to wait before polling again when queue is empty
 
 
-def process_job(job_id: str, tenant_id: str):
+def process_job(job_id: str, tenant_id: str, s3_keys: list, doc_type: str):
     """
-    Processes one upload job end-to-end:
-      1. Fetch the job and its documents from the DB
-      2. For each document: download from S3, extract, save to DB
-      3. Run matching engine on all extracted invoices
-      4. Generate AI explanations for all mismatches
-      5. Mark the job as done
+    Processes one upload job end-to-end.
 
     Args:
         job_id:    UUID of the upload_jobs row to process.
-        tenant_id: UUID of the tenant — passed through for every query.
+        tenant_id: UUID of the tenant.
+        s3_keys:   List of S3 keys to process (passed from SQS message).
+        doc_type:  Type of documents — invoice | purchase_order | bank_statement.
     """
     log.info(f"Starting job {job_id}")
 
-    # Mark job as 'processing'
     execute_write(
         "UPDATE upload_jobs SET status = 'processing' WHERE id = %s AND tenant_id = %s",
         (job_id, tenant_id)
     )
 
     try:
-        # Fetch job details
-        jobs = execute_query(
-            "SELECT * FROM upload_jobs WHERE id = %s AND tenant_id = %s",
-            (job_id, tenant_id)
-        )
-        if not jobs:
-            log.error(f"Job {job_id} not found")
-            return
-
-        job = jobs[0]
-        doc_type = job["doc_type"]
-
-        # Fetch all S3 keys for this job
-        # In production the API writes these to the DB when creating the job.
-        # For now we query the relevant table based on doc_type.
-        s3_keys = _get_s3_keys_for_job(job_id, tenant_id, doc_type)
         log.info(f"Job {job_id}: {len(s3_keys)} documents to process")
 
         processed = 0
@@ -159,32 +139,7 @@ def process_job(job_id: str, tenant_id: str):
             "UPDATE upload_jobs SET status = 'failed', error_message = %s WHERE id = %s AND tenant_id = %s",
             (str(e), job_id, tenant_id)
         )
-        raise  # re-raise so the SQS message is NOT deleted and will retry
-
-
-def _get_s3_keys_for_job(job_id: str, tenant_id: str, doc_type: str) -> list[str]:
-    """
-    Returns the list of S3 keys for documents belonging to this job.
-    Queries the correct table based on doc_type.
-    """
-    table_map = {
-        "invoice":          "invoices",
-        "purchase_order":   "purchase_orders",
-        "bank_statement":   "bank_transactions",
-    }
-    table = table_map.get(doc_type)
-    if not table:
-        return []
-
-    # bank_transactions doesn't have s3_key — skip for now
-    if table == "bank_transactions":
-        return []
-
-    rows = execute_query(
-        f"SELECT s3_key FROM {table} WHERE job_id = %s AND tenant_id = %s",
-        (job_id, tenant_id)
-    )
-    return [r["s3_key"] for r in rows]
+        raise
 
 
 def poll_loop():
@@ -219,8 +174,10 @@ def poll_loop():
             body = json.loads(message["Body"])
             job_id    = body["job_id"]
             tenant_id = body["tenant_id"]
+            s3_keys   = body.get("s3_keys", [])
+            doc_type  = body.get("doc_type", "invoice")
 
-            process_job(job_id, tenant_id)
+            process_job(job_id, tenant_id, s3_keys, doc_type)
 
             # Delete message ONLY after successful processing
             # If process_job raises an exception, we skip this line,

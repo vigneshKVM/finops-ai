@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import boto3
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException
 from dotenv import load_dotenv
 
@@ -11,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from db import execute_query, execute_write
 from middleware.auth import get_current_user
-from models.jobs import CreateJobRequest, CreateJobResponse, PresignedUrlItem, JobStatusResponse
+from models.jobs import CreateJobRequest, CreateJobResponse, PresignedUrlItem, JobStatusResponse, StartJobRequest
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -44,8 +45,9 @@ def create_job(body: CreateJobRequest, user=Depends(get_current_user)):
     Flow:
         1. Create upload_job row in DB
         2. For each file, generate a presigned S3 URL
-        3. Send a message to SQS so the worker picks up the job
-        4. Return the job_id and presigned URLs to the client
+        3. Return the job_id and presigned URLs to the client
+        4. After the client finishes uploading all files to S3, it calls
+           POST /jobs/{job_id}/start to enqueue the SQS message for the worker.
 
     What is a presigned URL?
         Normally only AWS credentials can upload to S3.
@@ -84,13 +86,61 @@ def create_job(body: CreateJobRequest, user=Depends(get_current_user)):
             s3_key=s3_key,
         ))
 
-    # Send SQS message so the worker picks up the job
+    return CreateJobResponse(job_id=job_id, upload_urls=upload_urls)
+
+
+@router.post("/{job_id}/start")
+def start_job(job_id: str, body: StartJobRequest, user=Depends(get_current_user)):
+    """
+    Confirms all files are uploaded to S3 and enqueues the job for the worker.
+    Called by the frontend after all presigned PUT uploads succeed.
+    """
+    tenant_id = user["tenant_id"]
+
+    rows = execute_query(
+        """
+        SELECT id, status, doc_type
+        FROM upload_jobs
+        WHERE id = %s AND tenant_id = %s
+        """,
+        (job_id, tenant_id)
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    job = rows[0]
+    if job["status"] != "queued":
+        raise HTTPException(status_code=409, detail=f"Job is already {job['status']}")
+
+    if not body.s3_keys:
+        raise HTTPException(status_code=400, detail="s3_keys cannot be empty")
+
+    expected_prefix = f"{tenant_id}/{job['doc_type']}/{job_id}/"
+    for s3_key in body.s3_keys:
+        if not s3_key.startswith(expected_prefix):
+            raise HTTPException(status_code=400, detail=f"Invalid s3_key for job: {s3_key}")
+        try:
+            s3.head_object(Bucket=S3_BUCKET, Key=s3_key)
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code in ("404", "NoSuchKey", "NotFound"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"File not found in S3: {s3_key}",
+                )
+            raise
+
     sqs.send_message(
         QueueUrl=QUEUE_URL,
-        MessageBody=json.dumps({"job_id": job_id, "tenant_id": tenant_id}),
+        MessageBody=json.dumps({
+            "job_id": job_id,
+            "tenant_id": tenant_id,
+            "doc_type": job["doc_type"],
+            "s3_keys": body.s3_keys,
+        }),
     )
 
-    return CreateJobResponse(job_id=job_id, upload_urls=upload_urls)
+    return {"job_id": job_id, "status": "queued"}
 
 
 @router.get("", response_model=list[JobStatusResponse])
