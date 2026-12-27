@@ -105,7 +105,7 @@ Do not skip a step. Each step is a dependency for the next.
 
 ## Current Step
 
-**Step 9 — AWS Deployment (Terraform)**
+**All build steps written — Step 9 live AWS apply pending Free Plan upgrade**
 
 ## Completed Steps
 
@@ -117,6 +117,8 @@ Do not skip a step. Each step is a dependency for the next.
 - ✅ Step 6 — SQS polling loop (full worker pipeline end to end)
 - ✅ Step 7 — FastAPI backend (auth, jobs, matches, chat routes)
 - ✅ Step 8 — React frontend (login, dashboard, upload, mismatches, assistant)
+- 🟡 Step 9 — AWS Deployment (Dockerfiles + full Terraform stack in `infrastructure/` validated offline; live `terraform apply` pending AWS Free Plan upgrade)
+- ✅ Step 10 — Documentation (`docs/architecture.md`, `docs/decisions/001–004`, `docs/post-mortem.md`)
 
 ---
 
