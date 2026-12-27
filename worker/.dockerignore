@@ -1,0 +1,13 @@
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.env
+.env.*
+.git/
+.gitignore
+*.md
+*.pdf
+Dockerfile
+.dockerignore

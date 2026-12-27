@@ -17,11 +17,17 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# CORS — allows the React frontend (running on localhost:5173) to call this API
-# Without this, the browser blocks cross-origin requests
+# CORS — defaults to localhost:5173 for local dev; in AWS, Terraform sets
+# ALLOWED_ORIGINS to include the CloudFront URL (comma-separated).
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
