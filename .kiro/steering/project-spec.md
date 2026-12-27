@@ -86,7 +86,17 @@ Do not skip a step. Each step is a dependency for the next.
 
 ## Current Step
 
-**Step 1 — Local environment setup**
+**Step 8 — React Frontend**
+
+## Completed Steps
+
+- ✅ Step 1 — Local environment (pyenv, Python 3.11, nvm, Node 24, Docker)
+- ✅ Step 2 — Database schema (all 9 tables, indexes, seed data)
+- ✅ Step 3 — Python worker extraction (PDF parser, GPT-4o, DB save)
+- ✅ Step 4 — Matching engine (duplicate check, invoice→PO, PO→bank)
+- ✅ Step 5 — Mismatch explainer (GPT-4o explanation for each mismatch)
+- ✅ Step 6 — SQS polling loop (full worker pipeline end to end)
+- ✅ Step 7 — FastAPI backend (auth, jobs, matches, chat routes)
 
 ---
 
